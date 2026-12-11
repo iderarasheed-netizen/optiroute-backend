@@ -1,0 +1,78 @@
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+from solver import DeliveryNode, solve_cvrptw
+
+app = FastAPI(title="OptiRoute CVRPTW Solver API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class NodeInput(BaseModel):
+    id: str
+    name: str
+    lat: float
+    lng: float
+    demand: int = Field(ge=0)
+    window_start: float = Field(ge=0)
+    window_end: float = Field(gt=0)
+    service_time: float = Field(default=10.0, ge=0)
+
+
+class OptimizeRequest(BaseModel):
+    nodes: list[NodeInput]
+    vehicle_capacity: int = Field(default=100, gt=0)
+    num_vehicles: int = Field(default=3, ge=1, le=10)
+    iterations: int = Field(default=2500, ge=100, le=10000)
+
+
+# Real GPS Coordinates across Lagos Metro Logistics Hubs (Depot = Ikeja Central Warehouse)
+LAGOS_PRESET_NODES = [
+    NodeInput(id="DEPOT", name="Ikeja Central Depot", lat=6.6018, lng=3.3515, demand=0, window_start=0, window_end=600, service_time=0),
+    NodeInput(id="N1", name="Maryland Hub", lat=6.5768, lng=3.3665, demand=20, window_start=0, window_end=120),
+    NodeInput(id="N2", name="Yaba Tech Cluster", lat=6.5095, lng=3.3711, demand=25, window_start=30, window_end=180),
+    NodeInput(id="N3", name="Surulere Retail", lat=6.4969, lng=3.3540, demand=30, window_start=45, window_end=210),
+    NodeInput(id="N4", name="Apapa Port Zone", lat=6.4488, lng=3.3590, demand=35, window_start=60, window_end=240),
+    NodeInput(id="N5", name="Victoria Island HQ", lat=6.4281, lng=3.4219, demand=25, window_start=90, window_end=270),
+    NodeInput(id="N6", name="Lekki Phase 1 Drop", lat=6.4478, lng=3.4723, demand=30, window_start=120, window_end=330),
+    NodeInput(id="N7", name="Ajah Express Hub", lat=6.4698, lng=3.5852, demand=20, window_start=150, window_end=390),
+    NodeInput(id="N8", name="Oshodi Transit Terminal", lat=6.5568, lng=3.3436, demand=25, window_start=15, window_end=150),
+    NodeInput(id="N9", name="Festac Town Depot", lat=6.4664, lng=3.2835, demand=30, window_start=60, window_end=260),
+    NodeInput(id="N10", name="Kosofe / Ketu Drop", lat=6.5967, lng=3.3881, demand=20, window_start=0, window_end=140),
+]
+
+
+@app.get("/")
+@app.get("/health")
+def health():
+    return {"status": "ok", "engine": "Simulated Annealing + 2-Opt CVRPTW"}
+
+
+@app.get("/preset/lagos")
+def get_lagos_preset():
+    return {
+        "city": "Lagos Metro Logistics Network",
+        "vehicle_capacity": 100,
+        "num_vehicles": 3,
+        "nodes": [n.model_dump() for n in LAGOS_PRESET_NODES],
+    }
+
+
+@app.post("/optimize")
+def optimize_routes(req: OptimizeRequest):
+    if len(req.nodes) < 3:
+        raise HTTPException(status_code=400, detail="Provide at least 1 depot and 2 delivery stops.")
+
+    domain_nodes = [DeliveryNode(**n.model_dump()) for n in req.nodes]
+    return solve_cvrptw(
+        nodes=domain_nodes,
+        vehicle_capacity=req.vehicle_capacity,
+        num_vehicles=req.num_vehicles,
+        iterations=req.iterations,
+    )
