@@ -166,8 +166,9 @@ def build_whatsapp_driver_manifest(route: dict) -> dict:
             lines.append(f"📍 *STOP {idx} (ETA {eta}):* {s['name']}")
 
     # Google Maps multi-stop voice navigation link (opens directly on driver's Android phone)
-    maps_host = "https://google.com"
-    gmaps_url = maps_host + "/".join(coord_waypoints)
+    maps_prefix = "https://www.google.com/maps/dir/"
+    gmaps_url = maps_prefix + "/".join(coord_waypoints)
+
     lines.append("----------------------------------")
     lines.append(f"🗺️ *Tap for Voice Navigation:* {gmaps_url}")
 
