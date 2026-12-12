@@ -143,11 +143,11 @@ def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[
     return nodes
 
 def build_whatsapp_driver_manifest(route: dict) -> dict:
-    """Generates a ready-to-send WhatsApp message & clickable Google Maps multi-stop link for riders."""
+    """Generates a clean WhatsApp message & clickable Google Maps multi-stop link for riders."""
     stops = route["stops"]
     lines = [
-        f"🚚 *OPTIROUTE DISPATCH MANIFEST — {route['vehicle_id']}*",
-        f"📦 Total Load: {route['total_load']}/{route['capacity']} kg | Est. Distance: {route['distance_km']} km",
+        f"*OPTIROUTE DISPATCH MANIFEST — {route['vehicle_id']}*",
+        f"Total Load: {route['total_load']}/{route['capacity']} kg | Est. Distance: {route['distance_km']} km",
         "----------------------------------",
     ]
 
@@ -159,18 +159,15 @@ def build_whatsapp_driver_manifest(route: dict) -> dict:
         eta = f"{hrs:02d}:{mins:02d}"
 
         if idx == 0:
-            lines.append(f"🏭 *START ({eta}):* {s['name']}")
+            lines.append(f"[START {eta}] {s['name']}")
         elif idx == len(stops) - 1:
-            lines.append(f"🏁 *RETURN ({eta}):* {s['name']}")
+            lines.append(f"[RETURN {eta}] {s['name']}")
         else:
-            lines.append(f"📍 *STOP {idx} (ETA {eta}):* {s['name']}")
+            lines.append(f"[STOP {idx} | ETA {eta}] {s['name']}")
 
-    # Google Maps multi-stop voice navigation link (opens directly on driver's Android phone)
-    maps_prefix = "https://www.google.com/maps/dir/"
-    gmaps_url = maps_prefix + "/".join(coord_waypoints)
-
+    gmaps_url = "https://www.google.com/maps/dir/" + "/".join(coord_waypoints)
     lines.append("----------------------------------")
-    lines.append(f"🗺️ *Tap for Voice Navigation:* {gmaps_url}")
+    lines.append(f"Tap for Voice Navigation: {gmaps_url}")
 
     return {
         "vehicle_id": route["vehicle_id"],
