@@ -1,9 +1,10 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from lagos_dispatch import build_whatsapp_driver_manifest, parse_dispatch_orders
 from solver import DeliveryNode, solve_cvrptw
 
-app = FastAPI(title="OptiRoute CVRPTW Solver API", version="1.0.0")
+app = FastAPI(title="OptiRoute Lagos Dispatch & CVRPTW Engine", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -12,7 +13,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
 
 class NodeInput(BaseModel):
     id: str
@@ -24,15 +24,19 @@ class NodeInput(BaseModel):
     window_end: float = Field(gt=0)
     service_time: float = Field(default=10.0, ge=0)
 
-
 class OptimizeRequest(BaseModel):
     nodes: list[NodeInput]
     vehicle_capacity: int = Field(default=100, gt=0)
     num_vehicles: int = Field(default=3, ge=1, le=10)
     iterations: int = Field(default=2500, ge=100, le=10000)
 
+class DispatchBatchRequest(BaseModel):
+    orders_text: str
+    depot_landmark: str = Field(default="Ikeja")
+    vehicle_capacity: int = Field(default=100, gt=0)
+    num_vehicles: int = Field(default=3, ge=1, le=10)
+    iterations: int = Field(default=2500, ge=100, le=10000)
 
-# Real GPS Coordinates across Lagos Metro Logistics Hubs (Depot = Ikeja Central Warehouse)
 LAGOS_PRESET_NODES = [
     NodeInput(id="DEPOT", name="Ikeja Central Depot", lat=6.6018, lng=3.3515, demand=0, window_start=0, window_end=600, service_time=0),
     NodeInput(id="N1", name="Maryland Hub", lat=6.5768, lng=3.3665, demand=20, window_start=0, window_end=120),
@@ -47,12 +51,22 @@ LAGOS_PRESET_NODES = [
     NodeInput(id="N10", name="Kosofe / Ketu Drop", lat=6.5967, lng=3.3881, demand=20, window_start=0, window_end=140),
 ]
 
+SAMPLE_DISPATCH_ORDERS = """Customer | Phone | Landmark Address | Weight (kg) | Window
+Chinedu Electronics | 0803-441-2210 | Computer Village Ikeja | 20 | Morning
+Tunde Solar Store | 0812-908-1144 | Allen Avenue Ikeja | 15 | Morning
+Amina Fabrics | 0706-332-8891 | Maryland Mall | 25 | Morning
+Kemi Pharmacy | 0809-771-5432 | Sabo Yaba | 20 | Any
+Bola Supermarket | 0815-220-9910 | Adeniran Ogunsanya Surulere | 30 | Afternoon
+Apapa Coldroom | 0802-611-4002 | Creek Road Apapa | 35 | Afternoon
+Festac Plaza | 0703-889-1204 | 23 Road Festac | 25 | Afternoon
+VI Corporate Hub | 0818-554-7721 | Adeola Odeku Victoria Island | 20 | Afternoon
+Lekki Mart | 0805-991-3340 | Admiralty Way Lekki Phase 1 | 30 | Afternoon
+Ajah Depot | 0810-442-6618 | Abraham Adesanya Ajah | 25 | Afternoon"""
 
 @app.get("/")
 @app.get("/health")
 def health():
-    return {"status": "ok", "engine": "Simulated Annealing + 2-Opt CVRPTW"}
-
+    return {"status": "ok", "engine": "Lagos Landmark Geocoder + Simulated Annealing CVRPTW"}
 
 @app.get("/preset/lagos")
 def get_lagos_preset():
@@ -63,12 +77,10 @@ def get_lagos_preset():
         "nodes": [n.model_dump() for n in LAGOS_PRESET_NODES],
     }
 
-
 @app.post("/optimize")
 def optimize_routes(req: OptimizeRequest):
     if len(req.nodes) < 3:
         raise HTTPException(status_code=400, detail="Provide at least 1 depot and 2 delivery stops.")
-
     domain_nodes = [DeliveryNode(**n.model_dump()) for n in req.nodes]
     return solve_cvrptw(
         nodes=domain_nodes,
@@ -76,3 +88,35 @@ def optimize_routes(req: OptimizeRequest):
         num_vehicles=req.num_vehicles,
         iterations=req.iterations,
     )
+
+@app.get("/preset/lagos-orders")
+def get_sample_orders():
+    return {
+        "depot_landmark": "Ikeja",
+        "vehicle_capacity": 100,
+        "num_vehicles": 3,
+        "orders_text": SAMPLE_DISPATCH_ORDERS,
+    }
+
+@app.post("/optimize-dispatch")
+def optimize_lagos_dispatch(req: DispatchBatchRequest):
+    domain_nodes = parse_dispatch_orders(req.orders_text, depot_landmark=req.depot_landmark)
+    if len(domain_nodes) < 3:
+        raise HTTPException(
+            status_code=400,
+            detail="Please enter at least 2 delivery orders (Customer | Phone | Landmark | Weight).",
+        )
+
+    result = solve_cvrptw(
+        nodes=domain_nodes,
+        vehicle_capacity=req.vehicle_capacity,
+        num_vehicles=req.num_vehicles,
+        iterations=req.iterations,
+    )
+
+    manifests = [build_whatsapp_driver_manifest(r) for r in result["optimized"]["routes"]]
+    return {
+        **result,
+        "parsed_nodes_count": len(domain_nodes),
+        "driver_manifests": manifests,
+    }

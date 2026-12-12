@@ -1,0 +1,178 @@
+import csv
+import io
+import math
+import re
+from solver import DeliveryNode
+
+# Real GPS Coordinates for 40+ Major Lagos Logistics Hubs & Landmarks
+LAGOS_LANDMARKS: dict[str, tuple[float, float]] = {
+    "ikeja": (6.6018, 3.3515),
+    "allen avenue": (6.6025, 3.3528),
+    "computer village": (6.5944, 3.3412),
+    "alaUsa": (6.6152, 3.3581),
+    "ogba": (6.6336, 3.3389),
+    "agege": (6.6180, 3.3209),
+    "berger": (6.6478, 3.3742),
+    "ojodu": (6.6450, 3.3680),
+    "magodo": (6.6189, 3.3804),
+    "ketu": (6.5967, 3.3881),
+    "mile 12": (6.6062, 3.3976),
+    "ikorodu": (6.6194, 3.5105),
+    "maryland": (6.5768, 3.3665),
+    "ojota": (6.5882, 3.3788),
+    "gbagada": (6.5540, 3.3895),
+    "anthony": (6.5641, 3.3698),
+    "oshodi": (6.5568, 3.3436),
+    "mushin": (6.5355, 3.3490),
+    "isolo": (6.5312, 3.3225),
+    "ejigbo": (6.5489, 3.3065),
+    "egbeda": (6.5925, 3.2918),
+    "iyana ipaja": (6.6145, 3.3012),
+    "abule egba": (6.6492, 3.3035),
+    "yaba": (6.5095, 3.3711),
+    "sabo": (6.5122, 3.3755),
+    "ebute metta": (6.4892, 3.3780),
+    "surulere": (6.4969, 3.3540),
+    "adeniran ogunsanya": (6.4955, 3.3562),
+    "ojuelegba": (6.5091, 3.3618),
+    "apapa": (6.4488, 3.3590),
+    "mile 2": (6.4675, 3.3148),
+    "festac": (6.4664, 3.2835),
+    "amuwo odofin": (6.4712, 3.3045),
+    "ojo": (6.4622, 3.1845),
+    "ikoyi": (6.4549, 3.4346),
+    "victoria island": (6.4281, 3.4219),
+    "vi": (6.4281, 3.4219),
+    "lekki": (6.4478, 3.4723),
+    "lekki phase 1": (6.4478, 3.4723),
+    "admiralty": (6.4455, 3.4690),
+    "marwa": (6.4352, 3.5048),
+    "chevron": (6.4412, 3.5365),
+    "vgc": (6.4632, 3.5560),
+    "ajah": (6.4698, 3.5852),
+    "sangotedo": (6.4718, 3.6285),
+    "lagos island": (6.4541, 3.3947),
+    "marina": (6.4485, 3.3912),
+    "idakum": (6.4670, 3.3850),
+}
+
+def geocode_lagos_address(address_text: str, stop_index: int = 1) -> tuple[float, float, str]:
+    """Matches free-text Lagos landmark/address to GPS coordinates with micro-offset jitter."""
+    cleaned = address_text.lower().strip()
+    matched_lat, matched_lng, matched_zone = 6.5244, 3.3792, "Central Lagos"
+
+    # Match longest landmark phrase first so 'lekki phase 1' beats 'lekki'
+    for landmark in sorted(LAGOS_LANDMARKS.keys(), key=len, reverse=True):
+        if re.search(rf"\b{re.escape(landmark.lower())}\b", cleaned):
+            matched_lat, matched_lng = LAGOS_LANDMARKS[landmark]
+            matched_zone = landmark.title()
+            break
+
+    # Deterministic ~250m spiral offset so multiple stops in the same area don't overlap identically
+    angle = (stop_index * 137.5) * (math.pi / 180.0)
+    radius = 0.0022 * ((stop_index % 4) + 1)
+    lat = round(matched_lat + radius * math.cos(angle), 5)
+    lng = round(matched_lng + radius * math.sin(angle), 5)
+    return lat, lng, matched_zone
+def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[DeliveryNode]:
+    """Parses CSV or pipe/comma-separated dispatcher lines: Customer | Phone | Landmark | Weight."""
+    depot_lat, depot_lng, depot_zone = geocode_lagos_address(depot_landmark, stop_index=0)
+    nodes: list[DeliveryNode] = [
+        DeliveryNode(
+            id="DEPOT",
+            name=f"{depot_zone} Dispatch Depot",
+            lat=depot_lat,
+            lng=depot_lng,
+            demand=0,
+            window_start=0,
+            window_end=600,
+            service_time=0,
+        )
+    ]
+
+    lines = [line.strip() for line in raw_text.strip().splitlines() if line.strip()]
+    if not lines:
+        return nodes
+
+    # Detect delimiter (pipe '|' or comma ',')
+    delimiter = "|" if "|" in lines[0] else ","
+    reader = csv.reader(io.StringIO("\n".join(lines)), delimiter=delimiter)
+
+    idx = 1
+    for row in reader:
+        cells = [c.strip() for c in row if c.strip()]
+        if len(cells) < 2:
+            continue
+        # Skip header row if present
+        if cells[0].lower() in ("customer", "name", "client", "stop"):
+            continue
+
+        customer = cells[0]
+        phone = cells[1] if len(cells) >= 3 else "0800-000-0000"
+        address = cells[2] if len(cells) >= 3 else cells[1]
+        weight_str = cells[3] if len(cells) >= 4 else "15"
+        window_tag = cells[4].lower() if len(cells) >= 5 else "any"
+
+        weight_digits = re.sub(r"[^\d]", "", weight_str)
+        demand = max(1, int(weight_digits)) if weight_digits else 15
+
+        if "morning" in window_tag or "am" in window_tag:
+            w_start, w_end = 0.0, 210.0     # 08:00 - 11:30
+        elif "afternoon" in window_tag or "pm" in window_tag:
+            w_start, w_end = 180.0, 420.0   # 11:00 - 15:00
+        else:
+            w_start, w_end = 0.0, 540.0     # 08:00 - 17:00
+
+        lat, lng, zone = geocode_lagos_address(address, stop_index=idx)
+        display_name = f"{customer} ({phone}) — {address} [{zone}]"
+
+        nodes.append(
+            DeliveryNode(
+                id=f"ORD-{idx:02d}",
+                name=display_name,
+                lat=lat,
+                lng=lng,
+                demand=demand,
+                window_start=w_start,
+                window_end=w_end,
+                service_time=10.0,
+            )
+        )
+        idx += 1
+
+    return nodes
+
+def build_whatsapp_driver_manifest(route: dict) -> dict:
+    """Generates a ready-to-send WhatsApp message & clickable Google Maps multi-stop link for riders."""
+    stops = route["stops"]
+    lines = [
+        f"🚚 *OPTIROUTE DISPATCH MANIFEST — {route['vehicle_id']}*",
+        f"📦 Total Load: {route['total_load']}/{route['capacity']} kg | Est. Distance: {route['distance_km']} km",
+        "----------------------------------",
+    ]
+
+    coord_waypoints = []
+    for idx, s in enumerate(stops):
+        coord_waypoints.append(f"{s['lat']},{s['lng']}")
+        hrs = int(s["arrival_min"] // 60) + 8
+        mins = int(round(s["arrival_min"] % 60))
+        eta = f"{hrs:02d}:{mins:02d}"
+
+        if idx == 0:
+            lines.append(f"🏭 *START ({eta}):* {s['name']}")
+        elif idx == len(stops) - 1:
+            lines.append(f"🏁 *RETURN ({eta}):* {s['name']}")
+        else:
+            lines.append(f"📍 *STOP {idx} (ETA {eta}):* {s['name']}")
+
+    # Google Maps multi-stop voice navigation link (opens directly on driver's Android phone)
+    maps_host = "https://google.com"
+    gmaps_url = maps_host + "/".join(coord_waypoints)
+    lines.append("----------------------------------")
+    lines.append(f"🗺️ *Tap for Voice Navigation:* {gmaps_url}")
+
+    return {
+        "vehicle_id": route["vehicle_id"],
+        "whatsapp_text": "\n".join(lines),
+        "google_maps_url": gmaps_url,
+    }
