@@ -36,6 +36,8 @@ class DispatchBatchRequest(BaseModel):
     vehicle_capacity: int = Field(default=100, gt=0)
     num_vehicles: int = Field(default=3, ge=1, le=10)
     iterations: int = Field(default=2500, ge=100, le=10000)
+    start_time: str = Field(default="08:00")
+    traffic_factor: float = Field(default=1.0, ge=0.7, le=2.5)
 
 LAGOS_PRESET_NODES = [
     NodeInput(id="DEPOT", name="Ikeja Central Depot", lat=6.6018, lng=3.3515, demand=0, window_start=0, window_end=600, service_time=0),
@@ -114,7 +116,19 @@ def optimize_lagos_dispatch(req: DispatchBatchRequest):
         iterations=req.iterations,
     )
 
-    manifests = [build_whatsapp_driver_manifest(r) for r in result["optimized"]["routes"]]
+    result["optimized"]["total_duration_min"] = round(
+        result["optimized"]["total_duration_min"] * req.traffic_factor, 1
+    )
+    result["baseline"]["total_duration_min"] = round(
+        result["baseline"]["total_duration_min"] * req.traffic_factor, 1
+    )
+
+    manifests = [
+        build_whatsapp_driver_manifest(
+            r, start_time=req.start_time, traffic_factor=req.traffic_factor
+        )
+        for r in result["optimized"]["routes"]
+    ]
     return {
         **result,
         "parsed_nodes_count": len(domain_nodes),
