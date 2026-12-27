@@ -103,13 +103,14 @@ def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[
             cells = [c.strip().strip('"') for c in raw_line.split("|") if c.strip()]
         elif ";" in raw_line:
             cells = [c.strip().strip('"') for c in raw_line.split(";") if c.strip()]
-        else:
+        elif "," in raw_line:
             cells = [c.strip().strip('"') for c in next(csv.reader([raw_line])) if c.strip()]
+        else:
+            cells = [c.strip().strip('"') for c in re.split(r"\s{2,}", raw_line) if c.strip()]
 
         if len(cells) < 2:
             continue
-        if cells[0].lower() in ("customer", "name", "client", "stop"):
-            continue
+
 
         customer = cells[0]
         if len(cells) >= 3 and re.search(r"\d{7,}", re.sub(r"[^\d]", "", cells[1])):
