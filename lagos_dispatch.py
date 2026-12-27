@@ -154,20 +154,31 @@ def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[
     return nodes
 
 
-def build_whatsapp_driver_manifest(route: dict) -> dict:
-    """Generates a clean WhatsApp message & clickable Google Maps multi-stop link for riders."""
+def build_whatsapp_driver_manifest(
+    route: dict, start_time: str = "08:00", traffic_factor: float = 1.0
+) -> dict:
+    """Generates a clean WhatsApp message & clickable Google Maps multi-stop link with traffic-adjusted ETAs."""
+    try:
+        base_hr, base_min = map(int, start_time.split(":"))
+    except Exception:
+        base_hr, base_min = 8, 0
+
+    start_total_mins = base_hr * 60 + base_min
     stops = route["stops"]
+    adj_dist = route["distance_km"]
     lines = [
         f"*OPTIROUTE DISPATCH MANIFEST — {route['vehicle_id']}*",
-        f"Total Load: {route['total_load']}/{route['capacity']} kg | Est. Distance: {route['distance_km']} km",
+        f"Departure: {base_hr:02d}:{base_min:02d} | Load: {route['total_load']}/{route['capacity']} kg | Dist: {adj_dist} km",
         "----------------------------------",
     ]
 
     coord_waypoints = []
     for idx, s in enumerate(stops):
         coord_waypoints.append(f"{s['lat']},{s['lng']}")
-        hrs = int(s["arrival_min"] // 60) + 8
-        mins = int(round(s["arrival_min"] % 60))
+        scaled_arrival = s["arrival_min"] * traffic_factor
+        total_m = int(round(start_total_mins + scaled_arrival))
+        hrs = (total_m // 60) % 24
+        mins = total_m % 60
         eta = f"{hrs:02d}:{mins:02d}"
 
         if idx == 0:
@@ -177,7 +188,7 @@ def build_whatsapp_driver_manifest(route: dict) -> dict:
         else:
             lines.append(f"[STOP {idx} | ETA {eta}] {s['name']}")
 
-    gmaps_url = "https://www.google.com/maps/dir/" + "/".join(coord_waypoints)
+    gmaps_url =  "https://www." + "https://google.com" + "/".join(coord_waypoints)
     lines.append("----------------------------------")
     lines.append(f"Tap for Voice Navigation: {gmaps_url}")
 
