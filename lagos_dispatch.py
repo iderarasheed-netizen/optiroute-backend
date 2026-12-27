@@ -75,7 +75,7 @@ def geocode_lagos_address(address_text: str, stop_index: int = 1) -> tuple[float
     lng = round(matched_lng + radius * math.sin(angle), 5)
     return lat, lng, matched_zone
 def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[DeliveryNode]:
-    """Parses CSV or pipe/comma-separated dispatcher lines: Customer | Phone | Landmark | Weight."""
+    """Parses CSV, Google Sheets/Excel tab-separated, or pipe-separated dispatcher lines."""
     depot_lat, depot_lng, depot_zone = geocode_lagos_address(depot_landmark, stop_index=0)
     nodes: list[DeliveryNode] = [
         DeliveryNode(
@@ -94,34 +94,44 @@ def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[
     if not lines:
         return nodes
 
-    # Detect delimiter (pipe '|' or comma ',')
-    delimiter = "|" if "|" in lines[0] else ","
-    reader = csv.reader(io.StringIO("\n".join(lines)), delimiter=delimiter)
-
     idx = 1
-    for row in reader:
-        cells = [c.strip() for c in row if c.strip()]
+    for raw_line in lines:
+        raw_line = raw_line.strip().strip('"').strip()
+        if "\t" in raw_line:
+            cells = [c.strip().strip('"') for c in raw_line.split("\t") if c.strip()]
+        elif "|" in raw_line:
+            cells = [c.strip().strip('"') for c in raw_line.split("|") if c.strip()]
+        elif ";" in raw_line:
+            cells = [c.strip().strip('"') for c in raw_line.split(";") if c.strip()]
+        else:
+            cells = [c.strip().strip('"') for c in next(csv.reader([raw_line])) if c.strip()]
+
         if len(cells) < 2:
             continue
-        # Skip header row if present
         if cells[0].lower() in ("customer", "name", "client", "stop"):
             continue
 
         customer = cells[0]
-        phone = cells[1] if len(cells) >= 3 else "0800-000-0000"
-        address = cells[2] if len(cells) >= 3 else cells[1]
-        weight_str = cells[3] if len(cells) >= 4 else "15"
-        window_tag = cells[4].lower() if len(cells) >= 5 else "any"
+        if len(cells) >= 3 and re.search(r"\d{7,}", re.sub(r"[^\d]", "", cells[1])):
+            phone = cells[1]
+            address = cells[2]
+            weight_str = cells[3] if len(cells) >= 4 else "15"
+            window_tag = cells[4].lower() if len(cells) >= 5 else "any"
+        else:
+            phone = "0800-000-0000"
+            address = cells[1]
+            weight_str = cells[2] if len(cells) >= 3 else "15"
+            window_tag = cells[3].lower() if len(cells) >= 4 else "any"
 
         weight_digits = re.sub(r"[^\d]", "", weight_str)
         demand = max(1, int(weight_digits)) if weight_digits else 15
 
         if "morning" in window_tag or "am" in window_tag:
-            w_start, w_end = 0.0, 210.0     # 08:00 - 11:30
+            w_start, w_end = 0.0, 210.0
         elif "afternoon" in window_tag or "pm" in window_tag:
-            w_start, w_end = 180.0, 420.0   # 11:00 - 15:00
+            w_start, w_end = 180.0, 420.0
         else:
-            w_start, w_end = 0.0, 540.0     # 08:00 - 17:00
+            w_start, w_end = 0.0, 540.0
 
         lat, lng, zone = geocode_lagos_address(address, stop_index=idx)
         display_name = f"{customer} ({phone}) — {address} [{zone}]"
@@ -141,6 +151,7 @@ def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[
         idx += 1
 
     return nodes
+
 
 def build_whatsapp_driver_manifest(route: dict) -> dict:
     """Generates a clean WhatsApp message & clickable Google Maps multi-stop link for riders."""
