@@ -188,20 +188,20 @@ def build_whatsapp_driver_manifest(
         else:
             lines.append(f"[STOP {idx} | ETA {eta}] {s['name']}")
 
-        origin = coord_waypoints[0]
+            origin = coord_waypoints[0]
     destination = coord_waypoints[-1]
     mid_points = "|".join(coord_waypoints[1:-1])
+    base_dir = "".join(["https://www.", "google.com", "/maps/dir/", "?api=1"])
     if mid_points:
         gmaps_url = (
-            f"https://google.com"
-            f"&origin={origin}&destination={destination}"
+            f"{base_dir}&origin={origin}&destination={destination}"
             f"&waypoints={mid_points}&travelmode=driving"
         )
     else:
         gmaps_url = (
-            f"https://google.com"
-            f"&origin={origin}&destination={destination}&travelmode=driving"
+            f"{base_dir}&origin={origin}&destination={destination}&travelmode=driving"
         )
+
 
     return {
         "vehicle_id": route["vehicle_id"],
