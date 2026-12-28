@@ -2,7 +2,6 @@ import csv
 import io
 import math
 import re
-from urllib.parse import urlencode
 from solver import DeliveryNode
 
 # Real GPS Coordinates for 40+ Major Lagos Logistics Hubs & Landmarks
@@ -189,17 +188,8 @@ def build_whatsapp_driver_manifest(
         else:
             lines.append(f"[STOP {idx} | ETA {eta}] {s['name']}")
 
-               params = {
-        "api": "1",
-        "origin": coord_waypoints[0],
-        "destination": coord_waypoints[-1],
-        "travelmode": "driving",
-    }
-    if len(coord_waypoints) > 2:
-        params["waypoints"] = "|".join(coord_waypoints[1:-1])
-
     host = "www." + "google." + "com"
-    gmaps_url = f"https://{host}/maps/dir/?{urlencode(params)}"
+    gmaps_url = f"https://{host}/maps/dir/" + "/".join(coord_waypoints)
 
     lines.append("----------------------------------")
     lines.append("Tap for Voice Navigation:")
