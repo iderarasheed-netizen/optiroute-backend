@@ -188,7 +188,7 @@ def build_whatsapp_driver_manifest(
         else:
             lines.append(f"[STOP {idx} | ETA {eta}] {s['name']}")
 
-    gmaps_url =  "https://www." + "https://google.com" + "/".join(coord_waypoints)
+    gmaps_url = "https://google.com/maps/dir/" + "/".join(coord_waypoints)
     lines.append("----------------------------------")
     lines.append(f"Tap for Voice Navigation: {gmaps_url}")
 
