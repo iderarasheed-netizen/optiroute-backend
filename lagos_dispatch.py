@@ -189,7 +189,7 @@ def build_whatsapp_driver_manifest(
         else:
             lines.append(f"[STOP {idx} | ETA {eta}] {s['name']}")
 
-        params = {
+            params = {
         "api": "1",
         "destination": coord_waypoints[-1],
         "travelmode": "driving",
@@ -198,13 +198,9 @@ def build_whatsapp_driver_manifest(
     if len(coord_waypoints) > 2:
         params["waypoints"] = "|".join(coord_waypoints[1:-1])
 
-    host = "".join(["https://www.", "google.", "com"])
+    host = "".join(["https://", "www.", "google.", "com"])
     path = "/" + "/".join(["maps", "dir", ""])
     gmaps_url = f"{host}{path}?{urlencode(params)}"
-
-
-
-
 
 
     return {
