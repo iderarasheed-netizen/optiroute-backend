@@ -190,7 +190,7 @@ def build_whatsapp_driver_manifest(
 
             origin = coord_waypoints[0]
     destination = coord_waypoints[-1]
-    mid_points = "|".join(coord_waypoints[1:-1])
+    mid_points = "%7C".join(coord_waypoints[1:-1])
     base_dir = "".join(["https://www.", "google.com", "/maps/dir/", "?api=1"])
     if mid_points:
         gmaps_url = (
@@ -201,6 +201,7 @@ def build_whatsapp_driver_manifest(
         gmaps_url = (
             f"{base_dir}&origin={origin}&destination={destination}&travelmode=driving"
         )
+
 
 
     return {
