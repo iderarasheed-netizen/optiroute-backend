@@ -145,7 +145,7 @@ def evaluate_routes(
         "total_duration_min": round(total_time, 1),
         "capacity_violation": round(capacity_violation, 2),
         "tw_violation_min": round(tw_violation, 1),
-        "feasible": capacity_violation == 0 and tw_violation == 0,
+        "feasible": bool(capacity_violation == 0 and tw_violation == 0),
         "objective_energy": round(objective_energy, 3),
         "routes": route_details,
     }

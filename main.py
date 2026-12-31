@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 from lagos_dispatch import build_whatsapp_driver_manifest, parse_dispatch_orders
 from solver import DeliveryNode, solve_cvrptw
 
-app = FastAPI(title="OptiRoute Lagos Dispatch & CVRPTW Engine", version="2.0.0")
+app = FastAPI(title="OptiRoute Nigeria Fleet Dispatch & CVRPTW Engine", version="3.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -65,10 +65,49 @@ VI Corporate Hub | 0818-554-7721 | Adeola Odeku Victoria Island | 20 | Afternoon
 Lekki Mart | 0805-991-3340 | Admiralty Way Lekki Phase 1 | 30 | Afternoon
 Ajah Depot | 0810-442-6618 | Abraham Adesanya Ajah | 25 | Afternoon"""
 
+REGIONAL_PRESETS = [
+    {
+        "id": "lagos",
+        "name": "Lagos Metro Last-Mile",
+        "depot_landmark": "Ikeja",
+        "vehicle_capacity": 100,
+        "num_vehicles": 3,
+        "orders_text": SAMPLE_DISPATCH_ORDERS,
+    },
+    {
+        "id": "abuja",
+        "name": "Abuja FCT Express",
+        "depot_landmark": "Garki",
+        "vehicle_capacity": 120,
+        "num_vehicles": 3,
+        "orders_text": """Customer | Phone | Landmark Address | Weight (kg) | Window
+Wuse Office | 0803-111-2200 | Wuse 2 Abuja | 25 | Morning
+Maitama Clinic | 0812-222-3300 | Maitama Abuja | 30 | Morning
+Gwarinpa Market | 0706-333-4400 | Gwarinpa Abuja | 20 | Any
+Kubwa Warehouse | 0809-444-5500 | Kubwa Abuja | 35 | Afternoon
+Lugbe Retail | 0815-555-6600 | Lugbe Abuja | 25 | Afternoon
+Gwagwalada Depot | 0703-666-7700 | Gwagwalada Abuja | 20 | Any""",
+    },
+    {
+        "id": "interstate",
+        "name": "South-West / North-Central Linehaul",
+        "depot_landmark": "Ikeja",
+        "vehicle_capacity": 500,
+        "num_vehicles": 2,
+        "orders_text": """Customer | Phone | Landmark Address | Weight (kg) | Window
+Abeokuta Linehaul | 0803-101-2001 | Abeokuta | 80 | Any
+Ibadan Linehaul | 0812-202-3002 | Ibadan | 80 | Any
+Osogbo Linehaul | 0706-303-4003 | Osogbo | 80 | Any
+Akure Linehaul | 0809-404-5004 | Akure | 80 | Any
+Ilorin Linehaul | 0815-505-6005 | Ilorin | 80 | Any
+Abuja Linehaul | 0703-606-7006 | Abuja | 80 | Any""",
+    },
+]
+
 @app.get("/")
 @app.get("/health")
 def health():
-    return {"status": "ok", "engine": "Lagos Landmark Geocoder + Simulated Annealing CVRPTW"}
+    return {"status": "ok", "engine": "Nigeria Hub Geocoder + Simulated Annealing CVRPTW"}
 
 @app.get("/preset/lagos")
 def get_lagos_preset():
@@ -78,6 +117,10 @@ def get_lagos_preset():
         "num_vehicles": 3,
         "nodes": [n.model_dump() for n in LAGOS_PRESET_NODES],
     }
+
+@app.get("/preset/regions")
+def get_regional_presets():
+    return REGIONAL_PRESETS
 
 @app.post("/optimize")
 def optimize_routes(req: OptimizeRequest):
@@ -116,21 +159,29 @@ def optimize_lagos_dispatch(req: DispatchBatchRequest):
         iterations=req.iterations,
     )
 
-    result["optimized"]["total_duration_min"] = round(
-        result["optimized"]["total_duration_min"] * req.traffic_factor, 1
+    interstate_factor = (
+        0.42 if result["optimized"]["total_distance_km"] > 80 else 1.0
     )
-    result["baseline"]["total_duration_min"] = round(
-        result["baseline"]["total_duration_min"] * req.traffic_factor, 1
-    )
+    duration_factor = interstate_factor * req.traffic_factor
+    for evaluation in (result["optimized"], result["baseline"]):
+        evaluation["total_duration_min"] = round(
+            evaluation["total_duration_min"] * duration_factor, 1
+        )
+        for route in evaluation["routes"]:
+            route["duration_min"] = round(route["duration_min"] * duration_factor, 1)
+            for stop in route["stops"]:
+                stop["arrival_min"] = round(stop["arrival_min"] * duration_factor, 1)
 
     manifests = [
         build_whatsapp_driver_manifest(
-            r, start_time=req.start_time, traffic_factor=req.traffic_factor
+            r, start_time=req.start_time
         )
         for r in result["optimized"]["routes"]
     ]
     return {
         **result,
         "parsed_nodes_count": len(domain_nodes),
+        "fleet_size": req.num_vehicles,
+        "interstate_calibration_factor": interstate_factor,
         "driver_manifests": manifests,
     }

@@ -1,15 +1,18 @@
 import csv
-import io
 import math
 import re
+from urllib.parse import urlencode
+
 from solver import DeliveryNode
 
-# Real GPS Coordinates for 40+ Major Lagos Logistics Hubs & Landmarks
-LAGOS_LANDMARKS: dict[str, tuple[float, float]] = {
+
+# Coordinates cover commercial districts and state capitals throughout Nigeria.
+NIGERIA_HUBS: dict[str, tuple[float, float]] = {
+    # Lagos
     "ikeja": (6.6018, 3.3515),
     "allen avenue": (6.6025, 3.3528),
     "computer village": (6.5944, 3.3412),
-    "alaUsa": (6.6152, 3.3581),
+    "alausa": (6.6152, 3.3581),
     "ogba": (6.6336, 3.3389),
     "agege": (6.6180, 3.3209),
     "berger": (6.6478, 3.3742),
@@ -54,28 +57,116 @@ LAGOS_LANDMARKS: dict[str, tuple[float, float]] = {
     "lagos island": (6.4541, 3.3947),
     "marina": (6.4485, 3.3912),
     "idakum": (6.4670, 3.3850),
+    # South West
+    "abeokuta": (7.1475, 3.3619),
+    "ibadan": (7.3775, 3.9470),
+    "osogbo": (7.7827, 4.5418),
+    "akure": (7.2571, 5.2058),
+    "ado ekiti": (7.6233, 5.2215),
+    "ekiti": (7.6233, 5.2215),
+    "oyo": (7.8526, 3.9313),
+    "ogun": (7.1475, 3.3619),
+    "osun": (7.7827, 4.5418),
+    "ondo": (7.2571, 5.2058),
+    "ekiti state": (7.6233, 5.2215),
+    # North Central and Abuja FCT
+    "abuja": (9.0579, 7.4951),
+    "wuse": (9.0765, 7.4898),
+    "wuse 2": (9.0780, 7.4830),
+    "garki": (9.0370, 7.4890),
+    "maitama": (9.0920, 7.4950),
+    "gwarinpa": (9.1120, 7.3960),
+    "kubwa": (9.1530, 7.3280),
+    "lugbe": (8.9780, 7.3660),
+    "gwagwalada": (8.9430, 7.0810),
+    "ilorin": (8.4966, 4.5421),
+    "lokoja": (7.8023, 6.7333),
+    "minna": (9.6139, 6.5569),
+    "jos": (9.8965, 8.8583),
+    "lafia": (8.4939, 8.5153),
+    "makurdi": (7.7322, 8.5391),
+    "nasarawa": (8.4939, 8.5153),
+    "kogi": (7.8023, 6.7333),
+    "kwara": (8.4966, 4.5421),
+    "niger": (9.6139, 6.5569),
+    "plateau": (9.8965, 8.8583),
+    "benue": (7.7322, 8.5391),
+    # South South
+    "port harcourt": (4.8156, 7.0498),
+    "warri": (5.5160, 5.7500),
+    "asaba": (6.1989, 6.7333),
+    "benin city": (6.3350, 5.6037),
+    "benin": (6.3350, 5.6037),
+    "uyo": (5.0377, 7.9128),
+    "calabar": (4.9757, 8.3417),
+    "yenagoa": (4.9267, 6.2676),
+    "delta": (6.1989, 6.7333),
+    "edo": (6.3350, 5.6037),
+    "akwa ibom": (5.0377, 7.9128),
+    "cross river": (4.9757, 8.3417),
+    "bayelsa": (4.9267, 6.2676),
+    "rivers": (4.8156, 7.0498),
+    # South East
+    "onitsha": (6.1498, 6.7857),
+    "awka": (6.2109, 7.0723),
+    "enugu": (6.5244, 7.5106),
+    "owerri": (5.4840, 7.0350),
+    "aba": (5.1066, 7.3667),
+    "umuahia": (5.5249, 7.4946),
+    "abakaliki": (6.3249, 8.1137),
+    "anambra": (6.2109, 7.0723),
+    "imo": (5.4840, 7.0350),
+    "abia": (5.5249, 7.4946),
+    "ebonyi": (6.3249, 8.1137),
+    # North West
+    "kano": (12.0022, 8.5919),
+    "kaduna": (10.5105, 7.4165),
+    "zaria": (11.0855, 7.7199),
+    "katsina": (12.9978, 7.6176),
+    "sokoto": (13.0059, 5.2476),
+    "gusau": (12.1704, 6.6641),
+    "birnin kebbi": (12.4539, 4.1975),
+    "dutse": (11.7562, 9.3381),
+    "jigawa": (11.7562, 9.3381),
+    "zamfara": (12.1704, 6.6641),
+    "kebbi": (12.4539, 4.1975),
+    # North East
+    "maiduguri": (11.8311, 13.1510),
+    "bauchi": (10.3103, 9.8439),
+    "gombe": (10.2897, 11.1710),
+    "yola": (9.2035, 12.4954),
+    "jalingo": (8.8937, 11.3596),
+    "damaturu": (11.7470, 11.9660),
+    "borno": (11.8311, 13.1510),
+    "adamawa": (9.2035, 12.4954),
+    "taraba": (8.8937, 11.3596),
+    "yobe": (11.7470, 11.9660),
 }
 
+# Kept as a public alias for callers that still import the Lagos-only name.
+LAGOS_LANDMARKS = NIGERIA_HUBS
+
+
 def geocode_lagos_address(address_text: str, stop_index: int = 1) -> tuple[float, float, str]:
-    """Matches free-text Lagos landmark/address to GPS coordinates with micro-offset jitter."""
+    """Match a Nigerian hub or landmark, then apply deterministic spiral jitter."""
     cleaned = address_text.lower().strip()
     matched_lat, matched_lng, matched_zone = 6.5244, 3.3792, "Central Lagos"
 
-    # Match longest landmark phrase first so 'lekki phase 1' beats 'lekki'
-    for landmark in sorted(LAGOS_LANDMARKS.keys(), key=len, reverse=True):
-        if re.search(rf"\b{re.escape(landmark.lower())}\b", cleaned):
-            matched_lat, matched_lng = LAGOS_LANDMARKS[landmark]
+    for landmark in sorted(NIGERIA_HUBS, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(landmark)}\b", cleaned):
+            matched_lat, matched_lng = NIGERIA_HUBS[landmark]
             matched_zone = landmark.title()
             break
 
-    # Deterministic ~250m spiral offset so multiple stops in the same area don't overlap identically
     angle = (stop_index * 137.5) * (math.pi / 180.0)
     radius = 0.0022 * ((stop_index % 4) + 1)
     lat = round(matched_lat + radius * math.cos(angle), 5)
     lng = round(matched_lng + radius * math.sin(angle), 5)
     return lat, lng, matched_zone
+
+
 def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[DeliveryNode]:
-    """Parses CSV, Google Sheets/Excel tab-separated, or pipe-separated dispatcher lines."""
+    """Parse CSV, tab-, pipe-, semicolon-, and multi-space-separated dispatch rows."""
     depot_lat, depot_lng, depot_zone = geocode_lagos_address(depot_landmark, stop_index=0)
     nodes: list[DeliveryNode] = [
         DeliveryNode(
@@ -91,26 +182,24 @@ def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[
     ]
 
     lines = [line.strip() for line in raw_text.strip().splitlines() if line.strip()]
-    if not lines:
-        return nodes
-
     idx = 1
     for raw_line in lines:
         raw_line = raw_line.strip().strip('"').strip()
         if "\t" in raw_line:
-            cells = [c.strip().strip('"') for c in raw_line.split("\t") if c.strip()]
+            cells = [cell.strip().strip('"') for cell in raw_line.split("\t") if cell.strip()]
         elif "|" in raw_line:
-            cells = [c.strip().strip('"') for c in raw_line.split("|") if c.strip()]
+            cells = [cell.strip().strip('"') for cell in raw_line.split("|") if cell.strip()]
         elif ";" in raw_line:
-            cells = [c.strip().strip('"') for c in raw_line.split(";") if c.strip()]
+            cells = [cell.strip().strip('"') for cell in raw_line.split(";") if cell.strip()]
         elif "," in raw_line:
-            cells = [c.strip().strip('"') for c in next(csv.reader([raw_line])) if c.strip()]
+            cells = [cell.strip().strip('"') for cell in next(csv.reader([raw_line])) if cell.strip()]
         else:
-            cells = [c.strip().strip('"') for c in re.split(r"\s{2,}", raw_line) if c.strip()]
+            cells = [cell.strip().strip('"') for cell in re.split(r"\s{2,}", raw_line) if cell.strip()]
 
         if len(cells) < 2:
             continue
-
+        if cells[0].strip().lower() == "customer" and cells[1].strip().lower() == "phone":
+            continue
 
         customer = cells[0]
         if len(cells) >= 3 and re.search(r"\d{7,}", re.sub(r"[^\d]", "", cells[1])):
@@ -136,7 +225,6 @@ def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[
 
         lat, lng, zone = geocode_lagos_address(address, stop_index=idx)
         display_name = f"{customer} ({phone}) — {address} [{zone}]"
-
         nodes.append(
             DeliveryNode(
                 id=f"ORD-{idx:02d}",
@@ -157,43 +245,42 @@ def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[
 def build_whatsapp_driver_manifest(
     route: dict, start_time: str = "08:00", traffic_factor: float = 1.0
 ) -> dict:
-    """Generates a clean WhatsApp message & clickable Google Maps multi-stop link with traffic-adjusted ETAs."""
+    """Build a WhatsApp manifest and Google Maps directions URL with adjusted ETAs."""
     try:
         base_hr, base_min = map(int, start_time.split(":"))
-    except Exception:
+    except ValueError:
         base_hr, base_min = 8, 0
 
     start_total_mins = base_hr * 60 + base_min
     stops = route["stops"]
-    adj_dist = route["distance_km"]
     lines = [
         f"*OPTIROUTE DISPATCH MANIFEST — {route['vehicle_id']}*",
-        f"Departure: {base_hr:02d}:{base_min:02d} | Load: {route['total_load']}/{route['capacity']} kg | Dist: {adj_dist} km",
+        f"Departure: {base_hr:02d}:{base_min:02d} | Load: {route['total_load']}/{route['capacity']} kg | Dist: {route['distance_km']} km",
         "----------------------------------",
     ]
 
-    coord_waypoints = []
-    for idx, s in enumerate(stops):
-        coord_waypoints.append(f"{s['lat']},{s['lng']}")
-        scaled_arrival = s["arrival_min"] * traffic_factor
-        total_m = int(round(start_total_mins + scaled_arrival))
-        hrs = (total_m // 60) % 24
-        mins = total_m % 60
-        eta = f"{hrs:02d}:{mins:02d}"
+    coordinates = [f"{stop['lat']},{stop['lng']}" for stop in stops]
+    for idx, stop in enumerate(stops):
+        scaled_arrival = stop["arrival_min"] * traffic_factor
+        total_mins = int(round(start_total_mins + scaled_arrival))
+        eta = f"{(total_mins // 60) % 24:02d}:{total_mins % 60:02d}"
 
         if idx == 0:
-            lines.append(f"[START {eta}] {s['name']}")
+            lines.append(f"[START {eta}] {stop['name']}")
         elif idx == len(stops) - 1:
-            lines.append(f"[RETURN {eta}] {s['name']}")
+            lines.append(f"[RETURN {eta}] {stop['name']}")
         else:
-            lines.append(f"[STOP {idx} | ETA {eta}] {s['name']}")
+            lines.append(f"[STOP {idx} | ETA {eta}] {stop['name']}")
 
-    host = "www." + "google." + "com"
-    gmaps_url = f"https://{host}/maps/dir/" + "/".join(coord_waypoints)
-
-    lines.append("----------------------------------")
-    lines.append("Tap for Voice Navigation:")
-    lines.append(gmaps_url)
+    query = {
+        "api": "1",
+        "origin": coordinates[0],
+        "destination": coordinates[-1],
+        "waypoints": "|".join(coordinates[1:-1]),
+        "travelmode": "driving",
+    }
+    gmaps_url = "https://www.google.com/maps/dir/?" + urlencode(query)
+    lines.extend(["----------------------------------", "Tap for Voice Navigation:", gmaps_url])
 
     return {
         "vehicle_id": route["vehicle_id"],
