@@ -63,7 +63,8 @@ def test_whatsapp_manifest_google_maps_url():
     )
 
 def test_nationwide_hubs_cover_all_state_capitals_and_fct():
-    assert len(NIGERIA_HUBS) >= 80
+    assert len(NIGERIA_HUBS) >= 140
+    assert all(key == key.lower() for key in NIGERIA_HUBS)
     assert LAGOS_LANDMARKS is NIGERIA_HUBS
 
     capitals = [
@@ -78,15 +79,50 @@ def test_nationwide_hubs_cover_all_state_capitals_and_fct():
         _, _, matched_hub = geocode_lagos_address(capital)
         assert matched_hub.lower() == capital.lower()
 
-def test_regional_presets_are_ready_to_dispatch():
+def test_major_commercial_hubs_geocode_near_their_city_centres():
+    hubs = ["Onitsha", "Aba", "Warri", "Sango-Ota", "Zaria", "Ogbomoso", "New Bussa"]
+    for city in hubs:
+        lat, lng, matched_hub = geocode_lagos_address(city)
+        expected_lat, expected_lng = NIGERIA_HUBS[matched_hub.lower()]
+        assert haversine_km(lat, lng, expected_lat, expected_lng) < 1
+
+def test_unknown_landmarks_fall_back_to_central_abuja():
+    first = geocode_lagos_address("Unlisted Logistics Park")
+    second = geocode_lagos_address("Unlisted Logistics Park")
+    assert first == second
+    assert first[2] == "Abuja Central"
+    assert haversine_km(first[0], first[1], *NIGERIA_HUBS["abuja"]) < 1
+
+def test_six_geopolitical_zone_presets_are_geocoded_and_distinct():
     presets = client.get("/preset/regions").json()
-    assert [preset["id"] for preset in presets] == ["lagos", "abuja", "interstate"]
-    assert [(preset["depot_landmark"], preset["vehicle_capacity"], preset["num_vehicles"])
-            for preset in presets] == [("Ikeja", 100, 3), ("Garki", 120, 3), ("Ikeja", 500, 2)]
-    assert all(len(preset["orders_text"].splitlines()) >= 3 for preset in presets)
+    expected = {
+        "south_west": ("South-West (Lagos & Industrial)", "Ikeja", 150, 3),
+        "north_central": ("North-Central (Abuja & Middle Belt)", "Garki", 150, 3),
+        "south_south": ("South-South (Port Harcourt & Delta)", "Trans Amadi", 250, 3),
+        "south_east": ("South-East (Onitsha, Aba & Enugu)", "Onitsha", 250, 3),
+        "north_west": ("North-West (Kano & Kaduna)", "Kano", 400, 3),
+        "north_east": ("North-East (Bauchi, Gombe & Borno)", "Bauchi", 400, 2),
+    }
+
+    assert {preset["id"] for preset in presets} == set(expected)
+    for preset in presets:
+        label, depot, capacity, vehicles = expected[preset["id"]]
+        assert (preset["label"], preset["depot_landmark"], preset["vehicle_capacity"],
+                preset["num_vehicles"]) == (label, depot, capacity, vehicles)
+
+        nodes = parse_dispatch_orders(preset["orders_text"], preset["depot_landmark"])
+        coordinates = {(node.lat, node.lng) for node in nodes}
+        assert len(nodes) > 2
+        assert len(coordinates) == len(nodes)
+        assert all(4.0 <= node.lat <= 14.0 for node in nodes)
+        assert all(2.5 <= node.lng <= 15.0 for node in nodes)
+        assert all("Abuja Central" not in node.name for node in nodes)
+
+    assert client.get("/preset/lagos").status_code == 200
+    assert client.get("/preset/lagos-orders").status_code == 200
 
 def test_interstate_dispatch_applies_linehaul_and_traffic_calibration():
-    preset = next(item for item in client.get("/preset/regions").json() if item["id"] == "interstate")
+    preset = next(item for item in client.get("/preset/regions").json() if item["id"] == "north_central")
     iterations = 100
     traffic_factor = 1.45
     raw_result = solve_cvrptw(

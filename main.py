@@ -63,44 +63,104 @@ Apapa Coldroom | 0802-611-4002 | Creek Road Apapa | 35 | Afternoon
 Festac Plaza | 0703-889-1204 | 23 Road Festac | 25 | Afternoon
 VI Corporate Hub | 0818-554-7721 | Adeola Odeku Victoria Island | 20 | Afternoon
 Lekki Mart | 0805-991-3340 | Admiralty Way Lekki Phase 1 | 30 | Afternoon
-Ajah Depot | 0810-442-6618 | Abraham Adesanya Ajah | 25 | Afternoon"""
+Ajah Depot | 0810-442-6618 | Abraham Adesanya Ajah | 25 | Afternoon
+Sango-Ota Trade Hub | 0802-111-2200 | Sango-Ota | 20 | Any"""
 
 REGIONAL_PRESETS = [
     {
-        "id": "lagos",
-        "name": "Lagos Metro Last-Mile",
+        "id": "south_west",
+        "label": "South-West (Lagos & Industrial)",
         "depot_landmark": "Ikeja",
-        "vehicle_capacity": 100,
-        "num_vehicles": 3,
-        "orders_text": SAMPLE_DISPATCH_ORDERS,
-    },
-    {
-        "id": "abuja",
-        "name": "Abuja FCT Express",
-        "depot_landmark": "Garki",
-        "vehicle_capacity": 120,
+        "vehicle_capacity": 150,
         "num_vehicles": 3,
         "orders_text": """Customer | Phone | Landmark Address | Weight (kg) | Window
-Wuse Office | 0803-111-2200 | Wuse 2 Abuja | 25 | Morning
-Maitama Clinic | 0812-222-3300 | Maitama Abuja | 30 | Morning
-Gwarinpa Market | 0706-333-4400 | Gwarinpa Abuja | 20 | Any
-Kubwa Warehouse | 0809-444-5500 | Kubwa Abuja | 35 | Afternoon
-Lugbe Retail | 0815-555-6600 | Lugbe Abuja | 25 | Afternoon
-Gwagwalada Depot | 0703-666-7700 | Gwagwalada Abuja | 20 | Any""",
+Computer Village Drop | 0803-111-2200 | Computer Village Ikeja | 15 | Morning
+Sango-Ota Industrial | 0812-222-3300 | Sango-Ota Industrial | 15 | Morning
+Abeokuta Market | 0706-333-4400 | Abeokuta | 15 | Any
+Sagamu Interchange | 0809-444-5500 | Sagamu Interchange | 15 | Any
+Bodija Ibadan | 0815-555-6600 | Bodija Ibadan | 15 | Afternoon
+Osogbo Trade Hub | 0703-666-7700 | Osogbo | 15 | Afternoon
+Akure Industrial | 0802-777-8800 | Akure | 15 | Any""",
     },
     {
-        "id": "interstate",
-        "name": "South-West / North-Central Linehaul",
-        "depot_landmark": "Ikeja",
-        "vehicle_capacity": 500,
+        "id": "north_central",
+        "label": "North-Central (Abuja & Middle Belt)",
+        "depot_landmark": "Garki",
+        "vehicle_capacity": 150,
+        "num_vehicles": 3,
+        "orders_text": """Customer | Phone | Landmark Address | Weight (kg) | Window
+Wuse Zone 4 | 0803-121-2200 | Wuse Zone 4 Abuja | 15 | Morning
+Gwarinpa Express | 0812-232-3300 | Gwarinpa Abuja | 15 | Morning
+Kubwa Distribution | 0706-343-4400 | Kubwa Abuja | 15 | Any
+Suleja Interchange | 0809-454-5500 | Suleja | 15 | Any
+Minna Transit Hub | 0815-565-6600 | Minna | 15 | Afternoon
+Lafia Market | 0703-676-7700 | Lafia | 15 | Afternoon
+Ilorin Trade Hub | 0802-787-8800 | Ilorin | 15 | Any
+Lokoja River Port | 0813-898-9900 | Lokoja | 15 | Any""",
+    },
+    {
+        "id": "south_south",
+        "label": "South-South (Port Harcourt & Delta)",
+        "depot_landmark": "Trans Amadi",
+        "vehicle_capacity": 250,
+        "num_vehicles": 3,
+        "orders_text": """Customer | Phone | Landmark Address | Weight (kg) | Window
+Rumuokoro Port Hub | 0803-131-2200 | Rumuokoro Port Harcourt | 20 | Morning
+Warri Industrial | 0812-242-3300 | Warri | 20 | Morning
+Sapele Market | 0706-353-4400 | Sapele | 20 | Any
+Benin City Wholesale | 0809-464-5500 | Benin City | 20 | Any
+Asaba Transit Hub | 0815-575-6600 | Asaba | 20 | Afternoon
+Yenagoa Supply Hub | 0703-686-7700 | Yenagoa | 20 | Afternoon
+Uyo Distribution | 0802-797-8800 | Uyo | 20 | Any
+Calabar Port | 0813-808-9900 | Calabar | 20 | Any""",
+    },
+    {
+        "id": "south_east",
+        "label": "South-East (Onitsha, Aba & Enugu)",
+        "depot_landmark": "Onitsha",
+        "vehicle_capacity": 250,
+        "num_vehicles": 3,
+        "orders_text": """Customer | Phone | Landmark Address | Weight (kg) | Window
+Nnewi Industrial | 0803-141-2200 | Nnewi Industrial | 20 | Morning
+Awka Trade Hub | 0812-252-3300 | Awka | 20 | Morning
+Enugu Distribution | 0706-363-4400 | Enugu | 20 | Any
+Nsukka Campus Hub | 0809-474-5500 | Nsukka | 20 | Any
+Abakaliki Market | 0815-585-6600 | Abakaliki | 20 | Afternoon
+Owerri Commercial | 0703-696-7700 | Owerri | 20 | Afternoon
+Umuahia Depot | 0802-707-8800 | Umuahia | 20 | Any
+Aba Manufacturing | 0813-818-9900 | Aba | 20 | Any""",
+    },
+    {
+        "id": "north_west",
+        "label": "North-West (Kano & Kaduna)",
+        "depot_landmark": "Kano",
+        "vehicle_capacity": 400,
+        "num_vehicles": 3,
+        "orders_text": """Customer | Phone | Landmark Address | Weight (kg) | Window
+Sabon Gari Kano | 0803-151-2200 | Sabon Gari Kano | 30 | Morning
+Zaria Trade Hub | 0812-262-3300 | Zaria | 30 | Morning
+Kaduna Industrial | 0706-373-4400 | Kaduna | 30 | Any
+Funtua Market | 0809-484-5500 | Funtua | 30 | Any
+Katsina Wholesale | 0815-595-6600 | Katsina | 30 | Afternoon
+Gusau Transit | 0703-606-7700 | Gusau | 30 | Afternoon
+Sokoto Supply | 0802-717-8800 | Sokoto | 30 | Any
+Birnin Kebbi Trade | 0813-828-9900 | Birnin Kebbi | 30 | Any""",
+    },
+    {
+        "id": "north_east",
+        "label": "North-East (Bauchi, Gombe & Borno)",
+        "depot_landmark": "Bauchi",
+        "vehicle_capacity": 400,
         "num_vehicles": 2,
         "orders_text": """Customer | Phone | Landmark Address | Weight (kg) | Window
-Abeokuta Linehaul | 0803-101-2001 | Abeokuta | 80 | Any
-Ibadan Linehaul | 0812-202-3002 | Ibadan | 80 | Any
-Osogbo Linehaul | 0706-303-4003 | Osogbo | 80 | Any
-Akure Linehaul | 0809-404-5004 | Akure | 80 | Any
-Ilorin Linehaul | 0815-505-6005 | Ilorin | 80 | Any
-Abuja Linehaul | 0703-606-7006 | Abuja | 80 | Any""",
+Azare Market | 0803-161-2200 | Azare | 30 | Morning
+Gombe Distribution | 0812-272-3300 | Gombe | 30 | Morning
+Potiskum Transit | 0706-383-4400 | Potiskum | 30 | Any
+Damaturu Trade Hub | 0809-494-5500 | Damaturu | 30 | Any
+Maiduguri Wholesale | 0815-505-6600 | Maiduguri | 30 | Afternoon
+Mubi Market | 0703-616-7700 | Mubi | 30 | Afternoon
+Yola Supply Hub | 0802-727-8800 | Yola | 30 | Any
+Jalingo Distribution | 0813-838-9900 | Jalingo | 30 | Any""",
     },
 ]
 
