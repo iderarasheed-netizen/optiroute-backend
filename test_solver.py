@@ -52,6 +52,8 @@ def test_whatsapp_manifest_google_maps_url():
         "stops": [
             {"name": "Ikeja Depot", "lat": 6.6018, "lng": 3.3515, "arrival_min": 0},
             {"name": "Yaba Stop", "lat": 6.5095, "lng": 3.3711, "arrival_min": 30},
+            {"name": "Surulere Stop", "lat": 6.4969, "lng": 3.3540, "arrival_min": 45},
+            {"name": "Ikeja Depot (Return)", "lat": 6.6018, "lng": 3.3515, "arrival_min": 60},
         ],
     }
 
@@ -59,8 +61,12 @@ def test_whatsapp_manifest_google_maps_url():
 
     assert manifest["google_maps_url"] == (
         "https://www.google.com/maps/dir/?api=1&origin=6.6018%2C3.3515"
-        "&destination=6.5095%2C3.3711&waypoints=&travelmode=driving"
+        "&destination=6.6018%2C3.3515&waypoints=6.5095%2C3.3711%7C6.4969%2C3.354"
+        "&travelmode=driving"
     )
+    assert [stop["stop_index"] for stop in manifest["stops_otp"]] == [1, 2]
+    assert all(len(stop["otp"]) == 4 and stop["otp"].isdigit() for stop in manifest["stops_otp"])
+    assert len({stop["otp"] for stop in manifest["stops_otp"]}) == 2
 
 def test_nationwide_hubs_cover_all_state_capitals_and_fct():
     assert len(NIGERIA_HUBS) >= 140
@@ -151,3 +157,119 @@ def test_interstate_dispatch_applies_linehaul_and_traffic_calibration():
     assert result["optimized"]["total_duration_min"] == round(
         raw_result["optimized"]["total_duration_min"] * 0.42 * traffic_factor, 1
     )
+
+def test_telemetry_hardware_checkin_and_dead_reckoning_sources():
+    orders_text = """Customer | Phone | Landmark Address | Weight (kg) | Window
+First Stop | 08031112201 | Computer Village Ikeja | 15 | Any
+Second Stop | 08031112202 | Yaba | 15 | Any
+Third Stop | 08031112203 | Surulere | 15 | Any
+Fourth Stop | 08031112204 | Apapa | 15 | Any"""
+    response = client.post(
+        "/optimize-dispatch",
+        json={
+            "orders_text": orders_text,
+            "depot_landmark": "Ikeja",
+            "vehicle_capacity": 100,
+            "num_vehicles": 1,
+            "iterations": 100,
+        },
+    )
+    assert response.status_code == 200
+    dispatch = response.json()
+
+    manifest = dispatch["driver_manifests"][0]
+    vehicle_id = manifest["vehicle_id"]
+    route = next(
+        route for route in dispatch["optimized"]["routes"]
+        if route["vehicle_id"] == vehicle_id
+    )
+    first_otp = manifest["stops_otp"][0]
+    first_stop = route["stops"][first_otp["stop_index"]]
+
+    hardware_response = client.post(
+        "/telemetry/hardware",
+        json={
+            "vehicle_id": vehicle_id,
+            "imei": "359339075123456",
+            "lat": route["stops"][0]["lat"],
+            "lng": route["stops"][0]["lng"],
+            "speed_kmh": 42.5,
+            "ignition_on": True,
+        },
+    )
+    assert hardware_response.status_code == 200
+    assert hardware_response.json()["vehicle"]["source"] == "hardware_gps"
+
+    live_vehicle = next(
+        item for item in client.get("/telemetry/live").json()["vehicles"]
+        if item["vehicle_id"] == vehicle_id
+    )
+    assert live_vehicle["source"] == "hardware_gps"
+    assert live_vehicle["last_seen_sec"] >= 0
+    assert live_vehicle["alert_flag"] == "ON_SCHEDULE"
+
+    checkin_data = {
+        "vehicle_id": vehicle_id,
+        "stop_index": first_otp["stop_index"],
+        "otp_code": first_otp["otp"],
+        "lat": 0,
+        "lng": 0,
+        "source": "otp_verified",
+    }
+    bad_otp_response = client.post(
+        "/telemetry/checkin",
+        json={**checkin_data, "otp_code": "9999" if first_otp["otp"] != "9999" else "0000"},
+    )
+    assert bad_otp_response.status_code == 403
+
+    checkin_response = client.post("/telemetry/checkin", json=checkin_data)
+    assert checkin_response.status_code == 200
+    confirmed_vehicle = checkin_response.json()["vehicle"]
+    assert confirmed_vehicle["source"] == "otp_verified"
+    assert confirmed_vehicle["lat"] == round(first_stop["lat"], 6)
+    assert confirmed_vehicle["lng"] == round(first_stop["lng"], 6)
+    duplicate_checkin = client.post("/telemetry/checkin", json=checkin_data)
+    assert duplicate_checkin.status_code == 409
+
+    dead_zone_response = client.post(
+        "/telemetry/simulate",
+        json={"vehicle_id": vehicle_id, "mode": "dead_reckoning"},
+    )
+    dead_zone_vehicle = dead_zone_response.json()["vehicle"]
+    assert dead_zone_vehicle["source"] == "dead_reckoning"
+    assert dead_zone_vehicle["alert_flag"] == "SIGNAL_LOST_DEAD_ZONE"
+    assert dead_zone_vehicle["last_seen_sec"] >= 900
+    assert haversine_km(
+        dead_zone_vehicle["lat"],
+        dead_zone_vehicle["lng"],
+        confirmed_vehicle["lat"],
+        confirmed_vehicle["lng"],
+    ) > 0
+
+    otp_simulation = client.post(
+        "/telemetry/simulate",
+        json={"vehicle_id": vehicle_id, "mode": "otp_verified"},
+    )
+    otp_vehicle = otp_simulation.json()["vehicle"]
+    assert otp_vehicle["source"] == "otp_verified"
+
+    call_stop = otp_vehicle["next_stop"]
+    call_checkin = client.post(
+        "/telemetry/checkin",
+        json={
+            "vehicle_id": vehicle_id,
+            "stop_index": otp_vehicle["next_stop_index"],
+            "otp_code": "",
+            "lat": call_stop["lat"],
+            "lng": call_stop["lng"],
+            "source": "call_checkin",
+        },
+    )
+    assert call_checkin.status_code == 200
+    assert call_checkin.json()["vehicle"]["source"] == "call_checkin"
+
+    gps_simulation = client.post(
+        "/telemetry/simulate",
+        json={"vehicle_id": vehicle_id, "mode": "hardware_gps"},
+    )
+    assert gps_simulation.json()["vehicle"]["source"] == "hardware_gps"

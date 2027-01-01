@@ -1,6 +1,7 @@
 import csv
 import math
 import re
+import secrets
 from urllib.parse import urlencode
 
 from solver import DeliveryNode
@@ -335,6 +336,18 @@ def build_whatsapp_driver_manifest(
 
     start_total_mins = base_hr * 60 + base_min
     stops = route["stops"]
+    stops_otp = []
+    used_otp_codes: set[str] = set()
+    for stop_index, stop in enumerate(stops[1:-1], start=1):
+        otp = f"{secrets.randbelow(10000):04d}"
+        while otp in used_otp_codes:
+            otp = f"{secrets.randbelow(10000):04d}"
+        used_otp_codes.add(otp)
+        stops_otp.append(
+            {"stop_index": stop_index, "customer": stop["name"], "otp": otp}
+        )
+    otp_by_stop_index = {item["stop_index"]: item["otp"] for item in stops_otp}
+
     lines = [
         f"*OPTIROUTE DISPATCH MANIFEST — {route['vehicle_id']}*",
         f"Departure: {base_hr:02d}:{base_min:02d} | Load: {route['total_load']}/{route['capacity']} kg | Dist: {route['distance_km']} km",
@@ -352,10 +365,13 @@ def build_whatsapp_driver_manifest(
         elif idx == len(stops) - 1:
             lines.append(f"[RETURN {eta}] {stop['name']}")
         else:
-            lines.append(f"[STOP {idx} | ETA {eta}] {stop['name']}")
+            lines.append(
+                f"[STOP {idx} | ETA {eta} | OTP {otp_by_stop_index[idx]}] {stop['name']}"
+            )
 
     query = {
         "api": "1",
+        "origin": coordinates[0],
         "destination": coordinates[-1],
         "waypoints": "|".join(coordinates[1:-1]),
         "travelmode": "driving",
@@ -368,4 +384,5 @@ def build_whatsapp_driver_manifest(
         "vehicle_id": route["vehicle_id"],
         "whatsapp_text": "\n".join(lines),
         "google_maps_url": gmaps_url,
+        "stops_otp": stops_otp,
     }

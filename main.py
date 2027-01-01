@@ -1,8 +1,13 @@
+import hmac
+import time
+from threading import RLock
+from typing import Literal
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from lagos_dispatch import build_whatsapp_driver_manifest, parse_dispatch_orders
-from solver import DeliveryNode, solve_cvrptw
+from solver import DeliveryNode, haversine_km, solve_cvrptw
 
 app = FastAPI(title="OptiRoute Nigeria Fleet Dispatch & CVRPTW Engine", version="3.0.0")
 
@@ -38,6 +43,30 @@ class DispatchBatchRequest(BaseModel):
     iterations: int = Field(default=2500, ge=100, le=10000)
     start_time: str = Field(default="08:00")
     traffic_factor: float = Field(default=1.0, ge=0.7, le=2.5)
+
+class HardwareTelemetryRequest(BaseModel):
+    vehicle_id: str
+    imei: str
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    speed_kmh: float = Field(ge=0, le=300)
+    ignition_on: bool
+
+class CheckInTelemetryRequest(BaseModel):
+    vehicle_id: str
+    stop_index: int = Field(ge=1)
+    otp_code: str = Field(default="", max_length=4)
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    source: Literal["otp_verified", "call_checkin"]
+
+class TelemetrySimulationRequest(BaseModel):
+    mode: Literal["hardware_gps", "dead_reckoning", "otp_verified", "call_checkin"] = "hardware_gps"
+    vehicle_id: str | None = None
+
+TELEMETRY_STORE: dict[str, dict] = {}
+VEHICLE_CHECKPOINTS: dict[str, dict[int, dict]] = {}
+TELEMETRY_LOCK = RLock()
 
 LAGOS_PRESET_NODES = [
     NodeInput(id="DEPOT", name="Ikeja Central Depot", lat=6.6018, lng=3.3515, demand=0, window_start=0, window_end=600, service_time=0),
@@ -164,6 +193,191 @@ Jalingo Distribution | 0813-838-9900 | Jalingo | 30 | Any""",
     },
 ]
 
+
+def _next_checkpoint(vehicle_id: str, current_stop_index: int) -> tuple[int, dict] | None:
+    checkpoints = VEHICLE_CHECKPOINTS.get(vehicle_id, {})
+    for stop_index in sorted(checkpoints):
+        if stop_index > current_stop_index:
+            checkpoint = checkpoints[stop_index]
+            return stop_index, {
+                "customer": checkpoint["customer"],
+                "lat": checkpoint["lat"],
+                "lng": checkpoint["lng"],
+            }
+    return None
+
+
+def _dead_reckoned_position(record: dict, now: float) -> tuple[float, float]:
+    lat, lng = record["lat"], record["lng"]
+    hardware_seen_at = record.get("last_hardware_seen_at")
+    if hardware_seen_at is None or not record.get("ignition_on") or record.get("speed_kmh", 0) <= 0:
+        return lat, lng
+
+    distance_to_travel = record["speed_kmh"] * max(0.0, now - hardware_seen_at) / 3600
+    route_stops = record.get("route_stops", [])
+    next_route_index = record.get("current_stop_index", 0) + 1
+    for stop in route_stops[next_route_index:]:
+        remaining_to_stop = haversine_km(lat, lng, stop["lat"], stop["lng"])
+        if remaining_to_stop == 0:
+            continue
+        if distance_to_travel >= remaining_to_stop:
+            lat, lng = stop["lat"], stop["lng"]
+            distance_to_travel -= remaining_to_stop
+            continue
+
+        progress = distance_to_travel / remaining_to_stop
+        return (
+            lat + (stop["lat"] - lat) * progress,
+            lng + (stop["lng"] - lng) * progress,
+        )
+    return lat, lng
+
+
+def _live_vehicle(vehicle_id: str, record: dict, now: float) -> dict:
+    hardware_seen_at = record.get("last_hardware_seen_at")
+    hardware_age = now - hardware_seen_at if hardware_seen_at is not None else None
+    signal_lost = hardware_age is not None and hardware_age > 15 * 60
+    source = record.get("source", "dead_reckoning")
+    lat, lng = record["lat"], record["lng"]
+    if signal_lost and source in {"hardware_gps", "dead_reckoning"}:
+        source = "dead_reckoning"
+        lat, lng = _dead_reckoned_position(record, now)
+
+    current_stop_index = record.get("current_stop_index", 0)
+    next_checkpoint = _next_checkpoint(vehicle_id, current_stop_index)
+    next_stop_index, next_stop = next_checkpoint if next_checkpoint else (None, None)
+    last_seen_at = record.get("last_seen_at", now)
+    last_seen_sec = max(0, int(now - last_seen_at))
+    if signal_lost:
+        signal_status = "Hardware signal stale; using last route estimate"
+    elif source == "hardware_gps":
+        signal_status = "Hardware GPS connected"
+    else:
+        signal_status = "Checkpoint tracking; phone data not required"
+
+    battery_status = (
+        "Tracker battery telemetry unavailable"
+        if source == "hardware_gps"
+        else "Feature-phone friendly; battery telemetry unavailable"
+    )
+    return {
+        "vehicle_id": vehicle_id,
+        "lat": round(lat, 6),
+        "lng": round(lng, 6),
+        "speed_kmh": record.get("speed_kmh", 0),
+        "ignition_on": record.get("ignition_on", False),
+        "source": source,
+        "last_seen_sec": last_seen_sec,
+        "alert_flag": "SIGNAL_LOST_DEAD_ZONE" if signal_lost else "ON_SCHEDULE",
+        "signal_status": signal_status,
+        "battery_status": battery_status,
+        "current_stop_index": current_stop_index,
+        "next_stop_index": next_stop_index,
+        "next_stop": next_stop,
+    }
+
+
+def _check_in_vehicle(
+    vehicle_id: str, stop_index: int, otp_code: str, source: str
+) -> dict:
+    with TELEMETRY_LOCK:
+        record = TELEMETRY_STORE.get(vehicle_id)
+        checkpoint = VEHICLE_CHECKPOINTS.get(vehicle_id, {}).get(stop_index)
+        if record is None or checkpoint is None:
+            raise HTTPException(status_code=404, detail="Vehicle stop checkpoint was not found.")
+        if checkpoint.get("checked_in"):
+            raise HTTPException(status_code=409, detail="This stop has already been checked in.")
+        if source == "otp_verified" and not hmac.compare_digest(
+            checkpoint["otp"], otp_code
+        ):
+            raise HTTPException(status_code=403, detail="Delivery OTP did not match this stop.")
+
+        now = time.time()
+        checkpoint["checked_in"] = True
+        record.update(
+            {
+                "lat": checkpoint["lat"],
+                "lng": checkpoint["lng"],
+                "source": source,
+                "last_seen_at": now,
+                "current_stop_index": max(record.get("current_stop_index", 0), stop_index),
+            }
+        )
+        return _live_vehicle(vehicle_id, record, now)
+
+
+def _register_dispatch_telemetry(routes: list[dict], manifests: list[dict]) -> None:
+    manifests_by_vehicle = {manifest["vehicle_id"]: manifest for manifest in manifests}
+    now = time.time()
+    for route in routes:
+        vehicle_id = route["vehicle_id"]
+        checkpoints = {}
+        for otp_stop in manifests_by_vehicle[vehicle_id]["stops_otp"]:
+            stop_index = otp_stop["stop_index"]
+            stop = route["stops"][stop_index]
+            checkpoints[stop_index] = {
+                "customer": otp_stop["customer"],
+                "lat": stop["lat"],
+                "lng": stop["lng"],
+                "otp": otp_stop["otp"],
+                "checked_in": False,
+            }
+        VEHICLE_CHECKPOINTS[vehicle_id] = checkpoints
+        depot = route["stops"][0]
+        TELEMETRY_STORE[vehicle_id] = {
+            "lat": depot["lat"],
+            "lng": depot["lng"],
+            "source": "dead_reckoning",
+            "last_seen_at": now,
+            "last_hardware_seen_at": None,
+            "speed_kmh": 0.0,
+            "ignition_on": False,
+            "current_stop_index": 0,
+            "route_stops": route["stops"],
+        }
+
+
+def _live_telemetry_response() -> dict:
+    now = time.time()
+    return {
+        "vehicles": [
+            _live_vehicle(vehicle_id, record, now)
+            for vehicle_id, record in TELEMETRY_STORE.items()
+        ]
+    }
+
+
+def _record_hardware_ping(
+    vehicle_id: str,
+    imei: str,
+    lat: float,
+    lng: float,
+    speed_kmh: float,
+    ignition_on: bool,
+) -> dict:
+    now = time.time()
+    record = TELEMETRY_STORE.setdefault(
+        vehicle_id,
+        {
+            "current_stop_index": 0,
+            "route_stops": [],
+        },
+    )
+    record.update(
+        {
+            "lat": lat,
+            "lng": lng,
+            "imei": imei,
+            "speed_kmh": speed_kmh,
+            "ignition_on": ignition_on,
+            "source": "hardware_gps",
+            "last_seen_at": now,
+            "last_hardware_seen_at": now,
+        }
+    )
+    return _live_vehicle(vehicle_id, record, now)
+
+
 @app.get("/")
 @app.get("/health")
 def health():
@@ -238,10 +452,108 @@ def optimize_lagos_dispatch(req: DispatchBatchRequest):
         )
         for r in result["optimized"]["routes"]
     ]
+    _register_dispatch_telemetry(result["optimized"]["routes"], manifests)
     return {
         **result,
         "parsed_nodes_count": len(domain_nodes),
         "fleet_size": req.num_vehicles,
         "interstate_calibration_factor": interstate_factor,
         "driver_manifests": manifests,
+    }
+
+
+@app.post("/telemetry/hardware")
+def receive_hardware_telemetry(req: HardwareTelemetryRequest):
+    vehicle = _record_hardware_ping(
+        req.vehicle_id,
+        req.imei,
+        req.lat,
+        req.lng,
+        req.speed_kmh,
+        req.ignition_on,
+    )
+    return {"status": "accepted", "vehicle": vehicle}
+
+
+@app.post("/telemetry/checkin")
+def receive_telemetry_checkin(req: CheckInTelemetryRequest):
+    vehicle = _check_in_vehicle(
+        req.vehicle_id,
+        req.stop_index,
+        req.otp_code,
+        req.source,
+    )
+    return {
+        "status": "confirmed",
+        "vehicle": vehicle,
+    }
+
+
+@app.get("/telemetry/live")
+def get_live_telemetry():
+    return _live_telemetry_response()
+
+
+@app.post("/telemetry/simulate")
+def simulate_telemetry(req: TelemetrySimulationRequest):
+    if not TELEMETRY_STORE:
+        raise HTTPException(
+            status_code=409,
+            detail="Optimize a dispatch before simulating vehicle telemetry.",
+        )
+    vehicle_id = req.vehicle_id or sorted(TELEMETRY_STORE)[0]
+    record = TELEMETRY_STORE.get(vehicle_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Vehicle was not found.")
+
+    if req.mode == "hardware_gps":
+        next_checkpoint = _next_checkpoint(
+            vehicle_id, record.get("current_stop_index", 0)
+        )
+        lat, lng = (record["lat"], record["lng"])
+        if next_checkpoint:
+            lat, lng = next_checkpoint[1]["lat"], next_checkpoint[1]["lng"]
+        vehicle = _record_hardware_ping(
+            vehicle_id,
+            f"SIM-{vehicle_id}",
+            lat,
+            lng,
+            38.0,
+            True,
+        )
+    elif req.mode == "dead_reckoning":
+        simulated_old_ping = time.time() - 901
+        record.update(
+            {
+                "source": "hardware_gps",
+                "last_seen_at": simulated_old_ping,
+                "last_hardware_seen_at": simulated_old_ping,
+                "speed_kmh": 38.0,
+                "ignition_on": True,
+            }
+        )
+        vehicle = _live_vehicle(vehicle_id, record, time.time())
+    else:
+        next_checkpoint = _next_checkpoint(
+            vehicle_id, record.get("current_stop_index", 0)
+        )
+        if next_checkpoint is None:
+            raise HTTPException(status_code=409, detail="No unconfirmed stop remains.")
+        stop_index, _ = next_checkpoint
+        otp_code = (
+            VEHICLE_CHECKPOINTS[vehicle_id][stop_index]["otp"]
+            if req.mode == "otp_verified"
+            else ""
+        )
+        vehicle = _check_in_vehicle(
+            vehicle_id,
+            stop_index,
+            otp_code,
+            req.mode,
+        )
+
+    return {
+        "mode": req.mode,
+        "vehicle": vehicle,
+        "vehicles": _live_telemetry_response()["vehicles"],
     }
