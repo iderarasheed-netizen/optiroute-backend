@@ -356,11 +356,11 @@ def build_whatsapp_driver_manifest(
 
     query = {
         "api": "1",
-        "origin": coordinates[0],
         "destination": coordinates[-1],
         "waypoints": "|".join(coordinates[1:-1]),
         "travelmode": "driving",
     }
+
     gmaps_url = "https://www.google.com/maps/dir/?" + urlencode(query)
     lines.extend(["----------------------------------", "Tap for Voice Navigation:", gmaps_url])
 
