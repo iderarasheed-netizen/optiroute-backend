@@ -277,8 +277,18 @@ def solve_cvrptw(
         temp *= cooling_rate
 
     # Final deterministic 2-Opt polish
+    if (
+        best_eval["total_distance_km"] > baseline_eval["total_distance_km"]
+        and best_eval["feasible"] == baseline_eval["feasible"]
+    ):
+        best_routes = [list(r) for r in baseline_routes]
+        best_eval = baseline_eval
+
     polished_routes = two_opt_polish(best_routes, nodes, dist_matrix, time_matrix, vehicle_capacity)
     final_eval = evaluate_routes(polished_routes, nodes, dist_matrix, time_matrix, vehicle_capacity)
+    if final_eval["total_distance_km"] > baseline_eval["total_distance_km"]:
+        polished_routes = [list(r) for r in baseline_routes]
+        final_eval = baseline_eval
     convergence_history.append({"step": iterations, "energy": final_eval["objective_energy"]})
 
     dist_saved = round(baseline_eval["total_distance_km"] - final_eval["total_distance_km"], 2)

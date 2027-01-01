@@ -25,6 +25,9 @@ def test_cvrptw_invariants_and_completeness():
     base = result["baseline"]
 
     assert opt["objective_energy"] <= base["objective_energy"]
+    assert opt["total_distance_km"] <= base["total_distance_km"]
+    assert result["savings"]["distance_saved_km"] >= 0
+    assert result["savings"]["percent_improvement"] >= 0
 
     visited_ids = []
     for route in opt["routes"]:
