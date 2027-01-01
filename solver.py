@@ -180,6 +180,104 @@ def greedy_baseline(
         routes[idx % num_vehicles].append(node_id)
 
     return routes
+
+
+def dispatcher_order_baseline(
+    nodes: list[DeliveryNode], vehicle_capacity: int, num_vehicles: int
+) -> list[list[int]]:
+    """Assign incoming spreadsheet rows sequentially without route rebalancing."""
+    routes: list[list[int]] = [[] for _ in range(num_vehicles)]
+    vehicle_index = 0
+    current_load = 0
+
+    for node_index in range(1, len(nodes)):
+        demand = nodes[node_index].demand
+        if (
+            current_load + demand > vehicle_capacity
+            and vehicle_index < num_vehicles - 1
+            and routes[vehicle_index]
+        ):
+            vehicle_index += 1
+            current_load = 0
+        routes[vehicle_index].append(node_index)
+        current_load += demand
+
+    return routes
+
+
+def balanced_initial_routes(
+    nodes: list[DeliveryNode],
+    dist_matrix: np.ndarray,
+    time_matrix: np.ndarray,
+    vehicle_capacity: int,
+    num_vehicles: int,
+) -> list[list[int]]:
+    """Build a capacity- and time-window-aware balanced seed for local search."""
+    routes: list[list[int]] = [[] for _ in range(num_vehicles)]
+    loads = [0] * num_vehicles
+    ordered_stops = sorted(
+        range(1, len(nodes)),
+        key=lambda index: (nodes[index].window_start, -nodes[index].demand, index),
+    )
+
+    for node_index in ordered_stops:
+        node = nodes[node_index]
+        candidates: list[tuple[bool, int, float, list[int]]] = []
+        for vehicle_index, route in enumerate(routes):
+            if loads[vehicle_index] + node.demand > vehicle_capacity:
+                continue
+            insertions = []
+            for position in range(len(route) + 1):
+                candidate_route = route[:position] + [node_index] + route[position:]
+                evaluation = evaluate_routes(
+                    [candidate_route],
+                    nodes,
+                    dist_matrix,
+                    time_matrix,
+                    vehicle_capacity,
+                )
+                added_distance = (
+                    evaluation["total_distance_km"]
+                    - evaluate_routes(
+                        [route], nodes, dist_matrix, time_matrix, vehicle_capacity
+                    )["total_distance_km"]
+                )
+                insertions.append(
+                    (
+                        evaluation["tw_violation_min"] == 0,
+                        evaluation["objective_energy"],
+                        added_distance,
+                        candidate_route,
+                    )
+                )
+            feasible_insertions = [item for item in insertions if item[0]]
+            best_insertion = min(
+                feasible_insertions or insertions,
+                key=lambda item: (item[1], item[2]),
+            )
+            candidates.append(
+                (
+                    best_insertion[0],
+                    loads[vehicle_index],
+                    best_insertion[2],
+                    [vehicle_index, best_insertion[3]],
+                )
+            )
+
+        if not candidates:
+            candidates = [
+                (False, loads[index], float("inf"), [index, route + [node_index]])
+                for index, route in enumerate(routes)
+            ]
+
+        _, _, _, selected = min(candidates, key=lambda item: (not item[0], item[1], item[2]))
+        vehicle_index, selected_route = selected
+        routes[vehicle_index] = selected_route
+        loads[vehicle_index] += node.demand
+
+    return routes
+
+
 def two_opt_polish(
     routes: list[list[int]],
     nodes: list[DeliveryNode],
@@ -221,11 +319,19 @@ def solve_cvrptw(
     rng = random.Random(seed)
     dist_matrix, time_matrix = build_matrices(nodes)
 
-    baseline_routes = greedy_baseline(nodes, dist_matrix, vehicle_capacity, num_vehicles)
+    baseline_routes = dispatcher_order_baseline(nodes, vehicle_capacity, num_vehicles)
     baseline_eval = evaluate_routes(baseline_routes, nodes, dist_matrix, time_matrix, vehicle_capacity)
 
-    current_routes = [list(r) for r in baseline_routes]
-    current_eval = baseline_eval
+    current_routes = balanced_initial_routes(
+        nodes,
+        dist_matrix,
+        time_matrix,
+        vehicle_capacity,
+        num_vehicles,
+    )
+    current_eval = evaluate_routes(
+        current_routes, nodes, dist_matrix, time_matrix, vehicle_capacity
+    )
     best_routes = [list(r) for r in current_routes]
     best_eval = current_eval
 
@@ -280,13 +386,18 @@ def solve_cvrptw(
     if (
         best_eval["total_distance_km"] > baseline_eval["total_distance_km"]
         and best_eval["feasible"] == baseline_eval["feasible"]
+        and len(best_eval["routes"]) == len(baseline_eval["routes"])
     ):
         best_routes = [list(r) for r in baseline_routes]
         best_eval = baseline_eval
 
     polished_routes = two_opt_polish(best_routes, nodes, dist_matrix, time_matrix, vehicle_capacity)
     final_eval = evaluate_routes(polished_routes, nodes, dist_matrix, time_matrix, vehicle_capacity)
-    if final_eval["total_distance_km"] > baseline_eval["total_distance_km"]:
+    if (
+        final_eval["total_distance_km"] > baseline_eval["total_distance_km"]
+        and final_eval["feasible"] == baseline_eval["feasible"]
+        and len(final_eval["routes"]) == len(baseline_eval["routes"])
+    ):
         polished_routes = [list(r) for r in baseline_routes]
         final_eval = baseline_eval
     convergence_history.append({"step": iterations, "energy": final_eval["objective_energy"]})

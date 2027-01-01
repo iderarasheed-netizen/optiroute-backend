@@ -304,7 +304,7 @@ def parse_dispatch_orders(raw_text: str, depot_landmark: str = "Ikeja") -> list[
         elif "afternoon" in window_tag or "pm" in window_tag:
             w_start, w_end = 180.0, 420.0
         else:
-            w_start, w_end = 0.0, 540.0
+            w_start, w_end = 0.0, 1440.0
 
         lat, lng, zone = geocode_lagos_address(address, stop_index=idx)
         display_name = f"{customer} ({phone}) — {address} [{zone}]"
@@ -349,7 +349,7 @@ def build_whatsapp_driver_manifest(
     otp_by_stop_index = {item["stop_index"]: item["otp"] for item in stops_otp}
 
     lines = [
-        f"*OPTIROUTE DISPATCH MANIFEST — {route['vehicle_id']}*",
+        f"*NAIJAROUTE DISPATCH MANIFEST — {route['vehicle_id']}*",
         f"Departure: {base_hr:02d}:{base_min:02d} | Load: {route['total_load']}/{route['capacity']} kg | Dist: {route['distance_km']} km",
         "----------------------------------",
     ]

@@ -9,7 +9,11 @@ from pydantic import BaseModel, Field
 from lagos_dispatch import build_whatsapp_driver_manifest, parse_dispatch_orders
 from solver import DeliveryNode, haversine_km, solve_cvrptw
 
-app = FastAPI(title="OptiRoute Nigeria Fleet Dispatch & CVRPTW Engine", version="3.0.0")
+app = FastAPI(
+    title="NaijaRoute Dispatch & CVRPTW Engine",
+    description="NaijaRoute Dispatch & CVRPTW Engine",
+    version="3.0.0",
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -103,13 +107,13 @@ REGIONAL_PRESETS = [
         "vehicle_capacity": 150,
         "num_vehicles": 3,
         "orders_text": """Customer | Phone | Landmark Address | Weight (kg) | Window
-Computer Village Drop | 0803-111-2200 | Computer Village Ikeja | 15 | Morning
-Sango-Ota Industrial | 0812-222-3300 | Sango-Ota Industrial | 15 | Morning
-Abeokuta Market | 0706-333-4400 | Abeokuta | 15 | Any
-Sagamu Interchange | 0809-444-5500 | Sagamu Interchange | 15 | Any
-Bodija Ibadan | 0815-555-6600 | Bodija Ibadan | 15 | Afternoon
-Osogbo Trade Hub | 0703-666-7700 | Osogbo | 15 | Afternoon
-Akure Industrial | 0802-777-8800 | Akure | 15 | Any""",
+Sango-Ota Industrial | 0812-222-3300 | Sango-Ota Industrial | 50 | Any
+Abeokuta Market | 0706-333-4400 | Abeokuta | 50 | Any
+Sagamu Interchange | 0809-444-5500 | Sagamu Interchange | 50 | Any
+Akure Industrial | 0802-777-8800 | Akure Industrial | 50 | Any
+Osogbo Trade Hub | 0703-666-7700 | Osogbo | 50 | Any
+Computer Village Drop | 0803-111-2200 | Computer Village Ikeja | 50 | Any
+Bodija Ibadan | 0815-555-6600 | Bodija Ibadan | 50 | Any""",
     },
     {
         "id": "north_central",

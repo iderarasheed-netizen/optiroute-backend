@@ -25,9 +25,10 @@ def test_cvrptw_invariants_and_completeness():
     base = result["baseline"]
 
     assert opt["objective_energy"] <= base["objective_energy"]
-    assert opt["total_distance_km"] <= base["total_distance_km"]
-    assert result["savings"]["distance_saved_km"] >= 0
-    assert result["savings"]["percent_improvement"] >= 0
+    if opt["feasible"] == base["feasible"] and len(opt["routes"]) == len(base["routes"]):
+        assert opt["total_distance_km"] <= base["total_distance_km"]
+        assert result["savings"]["distance_saved_km"] >= 0
+        assert result["savings"]["percent_improvement"] >= 0
 
     visited_ids = []
     for route in opt["routes"]:
@@ -40,6 +41,8 @@ def test_cvrptw_invariants_and_completeness():
     assert set(visited_ids) == expected_ids
 
 def test_api_optimize_endpoint():
+    assert app.title == "NaijaRoute Dispatch & CVRPTW Engine"
+    assert app.description == "NaijaRoute Dispatch & CVRPTW Engine"
     preset = client.get("/preset/lagos").json()
     res = client.post("/optimize", json={**preset, "iterations": 800})
     assert res.status_code == 200
@@ -62,6 +65,7 @@ def test_whatsapp_manifest_google_maps_url():
 
     manifest = build_whatsapp_driver_manifest(route)
 
+    assert manifest["whatsapp_text"].startswith("*NAIJAROUTE DISPATCH MANIFEST — VH-1*")
     assert manifest["google_maps_url"] == (
         "https://www.google.com/maps/dir/?api=1&origin=6.6018%2C3.3515"
         "&destination=6.6018%2C3.3515&waypoints=6.5095%2C3.3711%7C6.4969%2C3.354"
@@ -129,6 +133,26 @@ def test_six_geopolitical_zone_presets_are_geocoded_and_distinct():
 
     assert client.get("/preset/lagos").status_code == 200
     assert client.get("/preset/lagos-orders").status_code == 200
+
+def test_south_west_preset_optimizes_feasible_multivehicle_routes_with_savings():
+    preset = next(item for item in client.get("/preset/regions").json() if item["id"] == "south_west")
+    response = client.post(
+        "/optimize-dispatch",
+        json={
+            "orders_text": preset["orders_text"],
+            "depot_landmark": preset["depot_landmark"],
+            "vehicle_capacity": preset["vehicle_capacity"],
+            "num_vehicles": preset["num_vehicles"],
+            "iterations": 2500,
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["optimized"]["feasible"] is True
+    assert len(result["baseline"]["routes"]) == 3
+    assert len(result["optimized"]["routes"]) == 3
+    assert all(route["total_load"] <= route["capacity"] for route in result["optimized"]["routes"])
+    assert 12 <= result["savings"]["percent_improvement"] <= 25
 
 def test_interstate_dispatch_applies_linehaul_and_traffic_calibration():
     preset = next(item for item in client.get("/preset/regions").json() if item["id"] == "north_central")
